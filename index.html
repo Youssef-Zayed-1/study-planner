@@ -151,7 +151,7 @@
     <div class="panel">
       <div class="stats">
         <div class="stat"><b id="sPass">0</b><span>ساعة مجتازة</span></div>
-        <div class="stat"><b id="sRem">135</b><span>ساعة متبقية من 135 (133 مادة + 2 تدريب صيفي)</span></div>
+        <div class="stat"><b id="sRem">135</b><span>ساعة متبقية من 135 (133 مادة + ساعتين تدريب صيفي)</span></div>
         <div class="stat"><b id="sLvl">1</b><span>مستواك الحالي</span></div>
         <div class="stat"><b id="sProj">-</b><span id="sProjL">ترم للتخرج</span></div>
       </div>
@@ -264,6 +264,7 @@
     const TOTAL = COURSES_HOURS + TRAINING_HOURS;
     const PC401_MIN = 85;
     const LV = ["الأول", "التاني", "التالت", "الرابع"];
+    const hrs = h => h === 1 ? "ساعة واحدة" : h === 2 ? "ساعتين" : h >= 3 && h <= 10 ? `${h} ساعات` : `${h} ساعة`;
 
     const C = {};
     D.forEach(([id, name, sem, h, pre]) => {
@@ -330,8 +331,8 @@
       render();
     }
 
-    function offered(id, t) {
-      if (t === "summer") return true;
+    function offered(id, st, t) {
+      if (t === "summer") return st[id] === 'f';   // الصيفي: مواد الرسوب فقط
       return t === "first" ? C[id].sem % 2 === 1 : C[id].sem % 2 === 0;
     }
 
@@ -339,7 +340,7 @@
       if (id === "SUMTR") return t === "summer" && st.SUMTR !== 'p' && passedHours >= TRAINING_MIN;
       if (st[id] === 'p') return false;
       if (!C[id].pre.every(p => st[p] === 'p')) return false;
-      if (!offered(id, t)) return false;
+      if (!offered(id, st, t)) return false;
       if (id === "PC401" && passedHours < PC401_MIN) return false;
       return true;
     }
@@ -437,12 +438,17 @@
     }
 
     function project() {
-      if (term === "summer") return null;
       const st = { ...state };
       let t = term;
+      // من الصيفي: بنفترض النجاح في مواده، ونعد من الترم الأول اللي بعده
+      if (t === "summer") {
+        pickFor(st, t, lim().max).pick.forEach(id => st[id] = 'p');
+        t = "first";
+      }
+      const max = ext ? 21 : 18;
       for (let n = 0; n < 14; n++) {
         if (coreHours(st) >= COURSES_HOURS) return n;
-        const { pick } = pickFor(st, t, lim().max);
+        const { pick } = pickFor(st, t, max);
         if (!pick.length) return null;
         pick.forEach(id => st[id] = 'p');
         t = t === "first" ? "second" : "first";
@@ -458,7 +464,7 @@
       const pj = project();
       $("sProj").textContent  = pj === null ? "-" : pj;
       $("sProjL").textContent = term === "summer"
-        ? "(التقدير للأول والتاني بس)"
+        ? "ترم للتخرج بعد الصيفي ده لو نجحت في اللي هتسجله" + (state.SUMTR === 'p' ? "" : " (غير التدريب الصيفي)")
         : "ترم للتخرج لو نجحت في كل اللي هتسجله" + (state.SUMTR === 'p' ? "" : " (غير التدريب الصيفي)");
 
       document.querySelectorAll("#termSeg button")
@@ -467,11 +473,11 @@
 
       const extNote = ext ? " (بعد الزيادة لدواعي التخرج)" : "";
       $("limits").textContent = term === "summer"
-        ? `الفصل الصيفي: الحد الأقصى ${max} ساعات.${extNote}`
+        ? `الفصل الصيفي: للمواد اللي رسبت فيها بس، والحد الأقصى ${max} ساعة.${extNote}`
         : `الحد الأدنى 9 ساعات والحد الأقصى ${max} ساعة${extNote}`;
 
       $("trainNote").textContent = ph >= TRAINING_MIN && state.SUMTR !== 'p'
-        ? "عدّيت 60 ساعة: لازم تسجّل التدريب الصيفي (2 ساعة معتمدة) في الفصل الصيفي، ولا تتخرج بدونه."
+        ? "عدّيت 60 ساعة: لازم تسجّل التدريب الصيفي (ساعتين معتمدتين) في الفصل الصيفي، ولا تتخرج بدونه."
         : "";
     }
 
@@ -494,7 +500,7 @@
           D.filter(x => x[2] === sem).forEach(([id, name]) => {
             const b = document.createElement("button");
             b.className = "chip " + (state[id] || "");
-            b.textContent = name;
+            b.textContent = (state[id] === 'p' ? "✓ " : state[id] === 'f' ? "✗ " : "") + name;
             b.title = id;
             b.onclick = () => cycle(id);
             chips.appendChild(b);
@@ -509,7 +515,7 @@
       trainDiv.innerHTML = `<h3>متطلب التخرج</h3><div class="chips"></div>`;
       const trainChip = document.createElement("button");
       trainChip.className = "chip " + (state.SUMTR || "");
-      trainChip.textContent = `${C.SUMTR.name} – ${TRAINING_HOURS} ساعة`;
+      trainChip.textContent = (state.SUMTR === 'p' ? "✓ " : state.SUMTR === 'f' ? "✗ " : "") + `${C.SUMTR.name} – ${hrs(TRAINING_HOURS)}`;
       trainChip.onclick = () => cycle("SUMTR");
       trainDiv.querySelector(".chips").appendChild(trainChip);
       marks.appendChild(trainDiv);
@@ -526,6 +532,8 @@
       const boxes = $("boxes");
       boxes.innerHTML = "";
       let tot = 0;
+      // cand مترتبة بالأهمية، فرقم الأولوية هو ترتيب المادة بين المقترحين
+      const ranked = cand.filter(id => id !== "SUMTR" && pick.includes(id));
 
       for (const l of [1, 2, 3, 4, 0]) {
         if (l === 0 && !cand.includes("SUMTR")) continue;
@@ -537,14 +545,9 @@
 
         const box = document.createElement("div");
         box.className = "box";
-        box.innerHTML = `<h3><span>${l ? "المستوى " + LV[l - 1] : "التدريب الصيفي"}</span><small>${hours} ساعة</small></h3>`;
+        box.innerHTML = `<h3><span>${l ? "المستوى " + LV[l - 1] : "التدريب الصيفي"}</span><small>${hrs(hours)}</small></h3>`;
 
-        if (!items.length) {
-          const empty = document.createElement("div");
-          empty.className = "empty";
-          empty.textContent = "مفيش مواد متاحة للتسجيل في الترم ده.";
-          box.appendChild(empty);
-        }
+        if (!items.length) continue;
 
         items.forEach(id => {
           const c = C[id];
@@ -569,7 +572,8 @@
             `<input type="checkbox" ${on ? "checked" : ""}>` +
             `<div>` +
               `<span class="nm">${c.name}</span>${failed ? ' <span class="tag">إعادة</span>' : ""}` +
-              `<small>${id === "SUMTR" ? "متطلب تخرج" : c.id} · ${c.h} ساعات${id === "SUMTR" ? "" : " · ترم " + c.sem}</small>` +
+              (ranked.includes(id) ? `<small class="why">أولوية ${ranked.indexOf(id) + 1}</small>` : "") +
+              `<small>${id === "SUMTR" ? "متطلب تخرج" : c.id} · ${hrs(c.h)}${id === "SUMTR" ? "" : " · ترم " + c.sem}</small>` +
               `<small>المتطلب: ${pre}</small>` +
               `<small class="why">${why.join(" · ")}</small>` +
             `</div>`;
@@ -577,6 +581,15 @@
           box.appendChild(el);
         });
         boxes.appendChild(box);
+      }
+
+      if (!boxes.children.length && ph < TOTAL) {
+        const empty = document.createElement("div");
+        empty.className = "empty";
+        empty.textContent = term === "summer"
+          ? "مفيش مواد رسوب متاحة تسجلها في الصيفي."
+          : "مفيش مواد متاحة للتسجيل في الترم ده.";
+        boxes.appendChild(empty);
       }
 
       const more = cand.length - pick.length;
